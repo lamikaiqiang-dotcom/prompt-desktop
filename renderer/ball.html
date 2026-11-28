@@ -16,7 +16,12 @@
         border-radius: 50%;
         background: radial-gradient(circle at 34% 28%, #fff9f3 0 18%, #efd8c8 48%, #bd5a34 100%);
         box-shadow: 0 7px 18px rgba(74, 41, 25, .26), inset 0 1px 1px rgba(255, 255, 255, .8);
-        -webkit-app-region: drag;
+        touch-action: none;
+        cursor: grab;
+      }
+      .ball.dragging,
+      .ball.dragging button {
+        cursor: grabbing;
       }
       .ball::after {
         content: "";
@@ -37,15 +42,14 @@
         background: rgba(255, 250, 245, .88);
         font: 800 23px/1 Georgia, "Times New Roman", serif;
         cursor: pointer;
-        -webkit-app-region: no-drag;
       }
       button:hover { color: #fffaf5; background: #a94828; }
       button:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
     </style>
   </head>
   <body>
-    <div class="ball" title="拖动外圈调整位置">
-      <button id="open-button" type="button" aria-label="打开 Prompt 库" title="打开 Prompt 库">P</button>
+    <div class="ball" title="点击打开 Prompt 库，按住拖动位置，右键打开菜单">
+      <button id="open-button" type="button" aria-label="打开 Prompt 库" title="点击打开 Prompt 库，按住拖动位置">P</button>
     </div>
     <script src="ball.js"></script>
   </body>

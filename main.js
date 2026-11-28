@@ -18,6 +18,7 @@ let mainWindow = null;
 let isQuitting = false;
 let libraryTimer = null;
 let ballPositionTimer = null;
+let ballDragState = null;
 
 // 轮询文件签名，兼容 Obsidian 临时文件替换保存和文件夹重新创建。
 function librarySignature() {
@@ -156,8 +157,21 @@ function createTray() {
   tray.on("double-click", () => showMainWindow());
 }
 
+const BALL_SIZE = 64;
+
 function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
+}
+
+function clampBallPosition(x, y) {
+  const roundedX = Math.round(x);
+  const roundedY = Math.round(y);
+  const display = screen.getDisplayMatching({ x: roundedX, y: roundedY, width: BALL_SIZE, height: BALL_SIZE });
+  const area = display.workArea;
+  return {
+    x: clamp(roundedX, area.x, area.x + area.width - BALL_SIZE),
+    y: clamp(roundedY, area.y, area.y + area.height - BALL_SIZE)
+  };
 }
 
 function resolveBallPosition() {
@@ -172,12 +186,7 @@ function resolveBallPosition() {
     };
   }
 
-  const display = screen.getDisplayMatching({ x: saved.x, y: saved.y, width: 64, height: 64 });
-  const area = display.workArea;
-  return {
-    x: clamp(Math.round(saved.x), area.x, area.x + area.width - 64),
-    y: clamp(Math.round(saved.y), area.y, area.y + area.height - 64)
-  };
+  return clampBallPosition(saved.x, saved.y);
 }
 
 function saveBallPosition() {
@@ -191,8 +200,8 @@ function saveBallPosition() {
 function createBallWindow() {
   if (ballWindow && !ballWindow.isDestroyed()) return ballWindow;
   ballWindow = new BrowserWindow({
-    width: 64,
-    height: 64,
+    width: BALL_SIZE,
+    height: BALL_SIZE,
     frame: false,
     transparent: true,
     backgroundColor: "#00000000",
@@ -213,7 +222,7 @@ function createBallWindow() {
   });
   ballWindow.loadFile(path.join(__dirname, "renderer", "ball.html"));
   const position = resolveBallPosition();
-  ballWindow.setPosition(position.x, position.y);
+  ballWindow.setBounds({ x: position.x, y: position.y, width: BALL_SIZE, height: BALL_SIZE });
   ballWindow.setAlwaysOnTop(true, "floating");
   ballWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
   ballWindow.once("ready-to-show", () => ballWindow && ballWindow.showInactive());
@@ -223,6 +232,7 @@ function createBallWindow() {
   });
   ballWindow.on("closed", () => {
     clearTimeout(ballPositionTimer);
+    ballDragState = null;
     ballWindow = null;
   });
   return ballWindow;
@@ -316,6 +326,39 @@ function setupIpc() {
   ipcMain.on("ball:context-menu", () => {
     if (tray) tray.popUpContextMenu(buildTrayMenu());
   });
+  ipcMain.on("ball:drag-start", () => {
+    if (!ballWindow || ballWindow.isDestroyed()) return;
+    const cursor = screen.getCursorScreenPoint();
+    const bounds = ballWindow.getBounds();
+    ballDragState = {
+      startCursorX: cursor.x,
+      startCursorY: cursor.y,
+      originX: bounds.x,
+      originY: bounds.y,
+      moved: false
+    };
+  });
+  ipcMain.on("ball:drag-move", () => {
+    if (!ballDragState || !ballWindow || ballWindow.isDestroyed()) return;
+    const cursor = screen.getCursorScreenPoint();
+    const x = Math.round(ballDragState.originX + (cursor.x - ballDragState.startCursorX));
+    const y = Math.round(ballDragState.originY + (cursor.y - ballDragState.startCursorY));
+    ballDragState.moved = true;
+    ballWindow.setBounds({ x, y, width: BALL_SIZE, height: BALL_SIZE });
+  });
+  ipcMain.on("ball:drag-end", () => {
+    if (!ballDragState) return;
+    const { moved } = ballDragState;
+    ballDragState = null;
+    if (!moved || !ballWindow || ballWindow.isDestroyed()) return;
+    const bounds = ballWindow.getBounds();
+    const clamped = clampBallPosition(bounds.x, bounds.y);
+    if (clamped.x !== bounds.x || clamped.y !== bounds.y) {
+      ballWindow.setBounds({ x: clamped.x, y: clamped.y, width: BALL_SIZE, height: BALL_SIZE });
+    }
+    clearTimeout(ballPositionTimer);
+    saveBallPosition();
+  });
   ipcMain.handle("desktop:select-folder", () => selectPromptDir());
   ipcMain.handle("desktop:get-config", () => ({ promptsDir: store.promptsDir, dataDir: store.dataDir }));
   ipcMain.handle("desktop:get-connection", () => ({ baseUrl: `http://${HOST}:${PORT}`, token: API_TOKEN }));
@@ -384,7 +427,7 @@ if (!gotLock) {
             );
             const ballClick = ballWindow && !ballWindow.isDestroyed()
               ? await ballWindow.webContents.executeJavaScript(
-                  "document.querySelector('#open-button')?.click(); Boolean(window.ballApi)"
+                  "document.querySelector('#open-button')?.click(); Boolean(window.ballApi && typeof window.ballApi.startDrag === 'function' && typeof window.ballApi.moveDrag === 'function' && typeof window.ballApi.endDrag === 'function')"
                 )
               : false;
             console.log("SMOKE_STATUS:", status);

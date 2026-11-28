@@ -4,7 +4,10 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 const ballApi = {
   open: () => ipcRenderer.send("ball:open"),
-  contextMenu: () => ipcRenderer.send("ball:context-menu")
+  contextMenu: () => ipcRenderer.send("ball:context-menu"),
+  startDrag: () => ipcRenderer.send("ball:drag-start"),
+  moveDrag: () => ipcRenderer.send("ball:drag-move"),
+  endDrag: () => ipcRenderer.send("ball:drag-end")
 };
 
 // 主窗口用（选择文件夹 / 打开数据目录 / 监听库路径变化）
