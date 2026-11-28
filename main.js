@@ -17,6 +17,7 @@ let ballWindow = null;
 let mainWindow = null;
 let isQuitting = false;
 let libraryTimer = null;
+let lastLibrarySignature = null;
 let ballPositionTimer = null;
 let ballDragState = null;
 
@@ -30,13 +31,31 @@ function librarySignature() {
   } catch { return null; }
 }
 
+function stopLibraryWatch() {
+  if (!libraryTimer) return;
+  clearInterval(libraryTimer);
+  libraryTimer = null;
+}
+
+function checkLibraryChanged() {
+  const next = librarySignature();
+  if (next === lastLibrarySignature) return false;
+  lastLibrarySignature = next;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("desktop:library-changed");
+  }
+  return true;
+}
+
 function watchLibrary() {
-  let previous = librarySignature();
+  if (lastLibrarySignature === null) lastLibrarySignature = librarySignature();
+  if (libraryTimer) return;
   libraryTimer = setInterval(() => {
-    const next = librarySignature();
-    if (next === previous) return;
-    previous = next;
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('desktop:library-changed');
+    if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) {
+      stopLibraryWatch();
+      return;
+    }
+    checkLibraryChanged();
   }, 1000);
 }
 
@@ -63,8 +82,7 @@ function getShortcut() {
   return settings.shortcut || DEFAULT_SHORTCUT;
 }
 
-function registerShortcut() {
-  const shortcut = getShortcut();
+function tryRegisterShortcut(shortcut) {
   try {
     const ok = globalShortcut.register(shortcut, () => showMainWindow(true));
     console.log(ok ? `快捷键已注册：${shortcut}` : `快捷键注册失败（可能被占用）：${shortcut}`);
@@ -75,12 +93,26 @@ function registerShortcut() {
   }
 }
 
+function registerShortcut() {
+  return tryRegisterShortcut(getShortcut());
+}
+
 function reRegisterShortcut(newShortcut) {
+  const previousShortcut = getShortcut();
   globalShortcut.unregisterAll();
+  const ok = tryRegisterShortcut(newShortcut);
+  if (!ok) {
+    if (previousShortcut) tryRegisterShortcut(previousShortcut);
+    return false;
+  }
   const settings = readSettings();
   settings.shortcut = newShortcut;
   writeSettings(settings);
-  return registerShortcut();
+  if (tray) tray.setContextMenu(buildTrayMenu());
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("desktop:shortcut-changed", newShortcut);
+  }
+  return true;
 }
 
 function resolveDefaultPromptsDir() {
@@ -107,12 +139,7 @@ function resolvePromptsDir() {
   return null;
 }
 
-function loadTrayIcon() {
-  const candidates = [
-    path.join(__dirname, "assets", "tray-32.png"),
-    path.join(__dirname, "assets", "tray-16.png"),
-    path.join(__dirname, "assets", "icon-256.png")
-  ];
+function loadIcon(candidates) {
   for (const file of candidates) {
     if (fs.existsSync(file)) {
       const img = nativeImage.createFromPath(file);
@@ -120,6 +147,22 @@ function loadTrayIcon() {
     }
   }
   return nativeImage.createEmpty();
+}
+
+function loadTrayIcon() {
+  return loadIcon([
+    path.join(__dirname, "assets", "tray-32.png"),
+    path.join(__dirname, "assets", "tray-16.png"),
+    path.join(__dirname, "assets", "icon-256.png")
+  ]);
+}
+
+function loadWindowIcon() {
+  return loadIcon([
+    path.join(__dirname, "assets", "icon-256.png"),
+    path.join(__dirname, "assets", "tray-32.png"),
+    path.join(__dirname, "assets", "tray-16.png")
+  ]);
 }
 
 function buildTrayMenu() {
@@ -245,7 +288,7 @@ function createMainWindow() {
     minWidth: 340,
     minHeight: 480,
     title: "Prompt 库",
-    icon: loadTrayIcon(),
+    icon: loadWindowIcon(),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -257,24 +300,27 @@ function createMainWindow() {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: "deny" };
   });
-  mainWindow.webContents.on("before-input-event", (event, input) => {
-    if (input.type === "keyDown" && input.key === "Escape") {
-      mainWindow.hide();
-    }
-  });
+  mainWindow.on("show", () => watchLibrary());
+  mainWindow.on("hide", () => stopLibraryWatch());
   mainWindow.on("close", (event) => {
     if (!isQuitting) {
       event.preventDefault();
       mainWindow.hide();
     }
   });
-  mainWindow.on("closed", () => { mainWindow = null; });
+  mainWindow.on("closed", () => {
+    stopLibraryWatch();
+    mainWindow = null;
+  });
 }
 
 function showMainWindow(focusSearch = false) {
-  if (!mainWindow) createMainWindow();
+  const isNew = !mainWindow;
+  if (isNew) createMainWindow();
   mainWindow.show();
   mainWindow.focus();
+  watchLibrary();
+  if (!isNew) checkLibraryChanged();
   if (focusSearch) {
     const send = () => { if (mainWindow) mainWindow.webContents.send("desktop:focus-search"); };
     if (mainWindow.webContents.isLoading()) {
@@ -316,7 +362,10 @@ async function selectPromptDir() {
   const settings = readSettings();
   settings.promptsDir = dir;
   writeSettings(settings);
-  if (mainWindow) mainWindow.webContents.send("desktop:library-changed");
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    lastLibrarySignature = librarySignature();
+    mainWindow.webContents.send("desktop:library-changed");
+  }
   console.log(`提示词库已切换到：${dir}`);
   return dir;
 }
@@ -365,6 +414,9 @@ function setupIpc() {
   ipcMain.on("desktop:open-prompts-dir", () => {
     if (fs.existsSync(store.promptsDir)) shell.openPath(store.promptsDir);
   });
+  ipcMain.on("desktop:hide-window", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
+  });
   ipcMain.handle("desktop:get-shortcut", () => ({ shortcut: getShortcut() }));
   ipcMain.handle("desktop:set-shortcut", (event, shortcut) => {
     const normalized = String(shortcut || "").trim();
@@ -389,7 +441,14 @@ function startServer() {
     settings.promptsDir = promptsDir;
     writeSettings(settings);
   }
-  server = store.start();
+  server = store.start((error) => {
+    const detail = error.code === "EADDRINUSE"
+      ? `本地服务端口 ${HOST}:${PORT} 已被其他程序占用，无法读写本地提示词库。请关闭占用该端口的程序后重试。`
+      : `本地提示词服务启动失败：${error.message}`;
+    if (!process.argv.includes("--smoke")) {
+      dialog.showErrorBox("Prompt 库服务启动失败", detail);
+    }
+  });
   return store.promptsDir;
 }
 
@@ -454,10 +513,10 @@ if (!gotLock) {
   app.on("before-quit", () => { isQuitting = true; });
 
   app.on("will-quit", () => {
-    clearInterval(libraryTimer);
+    stopLibraryWatch();
     clearTimeout(ballPositionTimer);
     globalShortcut.unregisterAll();
-    if (server) server.close();
+    if (server && server.listening) server.close();
   });
 
   app.on("window-all-closed", () => {

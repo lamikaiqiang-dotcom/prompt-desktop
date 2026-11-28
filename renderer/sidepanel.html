@@ -8,57 +8,130 @@
     <link rel="stylesheet" href="sidepanel.css">
   </head>
   <body>
-    <header class="topbar">
-      <h1>Prompt 库</h1>
-      <div class="topbar-actions">
-        <button id="new-button" class="primary-button" type="button">＋ 新增</button>
-        <button id="sync-button" class="icon-button" type="button" title="刷新本地词库" aria-label="刷新本地词库">↻</button>
-      </div>
-    </header>
-
-    <main>
-      <label class="search-box" for="search-input">
-        <span aria-hidden="true">⌕</span>
-        <input id="search-input" type="search" placeholder="搜索标题、用途、Prompt 内容…" autocomplete="off">
-      </label>
-
-      <div class="category-row">
-        <div id="category-list" class="category-list" aria-label="Prompt 分类"></div>
-        <span id="result-count" class="result-count" hidden></span>
-      </div>
-
-      <section id="editor" class="editor" hidden>
-        <div class="editor-heading">
-          <h2 id="editor-title">新增 Prompt</h2>
-          <button id="cancel-button" class="text-button" type="button">取消</button>
+    <div id="list-view" class="list-view">
+      <header class="topbar">
+        <div class="topbar-title">
+          <h1>Prompt 库</h1>
+          <span id="header-count" class="header-count"></span>
         </div>
-        <form id="prompt-form">
-          <label>Prompt 内容<textarea id="prompt-text" name="text" required rows="8" placeholder="粘贴或输入 Prompt，使用 〖 〗 标记待替换内容"></textarea></label>
-          <label>标题（留空自动取首句）<input id="prompt-title" name="title" maxlength="80" placeholder="例如：会议复盘提问"></label>
-          <details class="more-fields">
-            <summary>更多选项（分类、标签、作者、来源）</summary>
-            <label>分类<select id="prompt-category" name="category"></select></label>
-            <label>一句话用途<input id="prompt-description" name="description" maxlength="160" placeholder="什么时候用它？"></label>
-            <label>标签<input id="prompt-tags" name="tags" maxlength="200" placeholder="用逗号分隔，例如：提问,复盘"></label>
-            <label>作者<input id="prompt-author" name="author" maxlength="200" placeholder="例如：@Khazix0918 或自己的名字"></label>
-            <label>来源 URL<input id="prompt-source-url" name="sourceUrl" type="url" maxlength="1000" placeholder="https://…"></label>
-          </details>
-          <button class="primary-button full-width" type="submit">保存 Prompt</button>
-        </form>
-      </section>
+        <div class="topbar-actions">
+          <button id="theme-button" class="icon-button" type="button" title="切换深色模式" aria-label="切换深色模式">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+          </button>
+          <button id="sync-button" class="icon-button" type="button" title="刷新本地词库" aria-label="刷新本地词库">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+          </button>
+          <button id="change-folder-button" class="icon-button" type="button" title="更改提示词库位置" aria-label="更改提示词库位置" hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+          </button>
+          <button id="new-button" class="primary-button" type="button">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            新增
+          </button>
+        </div>
+      </header>
 
-      <section id="prompt-list" class="prompt-list" aria-live="polite"></section>
-    </main>
+      <div class="controls-bar">
+        <label class="search-box" for="search-input">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input id="search-input" type="search" placeholder="搜索标题、用途、标签或正文…" autocomplete="off">
+          <button id="clear-search-button" class="clear-search-button" type="button" title="清空搜索" aria-label="清空搜索" hidden>×</button>
+          <kbd id="shortcut-kbd" class="shortcut-kbd" hidden></kbd>
+        </label>
+
+        <div class="category-row">
+          <div id="category-list" class="category-list" aria-label="Prompt 分类"></div>
+          <span id="result-count" class="result-count" hidden></span>
+        </div>
+      </div>
+
+      <main class="list-main">
+        <section id="prompt-list" class="prompt-list" aria-live="polite"></section>
+      </main>
+    </div>
+
+    <section id="editor" class="editor" hidden>
+      <div class="editor-heading">
+        <div class="editor-heading-left">
+          <button id="back-button" class="icon-button" type="button" title="返回列表 (Esc)" aria-label="返回列表">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <h2 id="editor-title">新增 Prompt</h2>
+        </div>
+        <span class="editor-esc-hint">Esc 返回</span>
+      </div>
+
+      <form id="prompt-form" class="editor-form">
+        <div class="editor-body">
+          <div class="field">
+            <div class="field-head">
+              <label class="field-label" for="prompt-text">Prompt 内容 <span class="field-required">*</span></label>
+              <button id="insert-var-button" class="insert-var-button" type="button">+ 插入 〖占位符〗</button>
+            </div>
+            <textarea id="prompt-text" name="text" required rows="9" placeholder="粘贴或输入 Prompt，使用 〖 〗 标记待替换内容"></textarea>
+          </div>
+
+          <label class="field">
+            <span class="field-label">标题 <span class="field-optional">（留空自动取首句）</span></span>
+            <input id="prompt-title" name="title" maxlength="80" placeholder="例如：把模糊需求问清楚">
+          </label>
+
+          <div class="field-row">
+            <label class="field">
+              <span class="field-label">分类</span>
+              <select id="prompt-category" name="category"></select>
+            </label>
+            <label class="field">
+              <span class="field-label">标签</span>
+              <input id="prompt-tags" name="tags" maxlength="200" placeholder="例如：提问, 复盘">
+            </label>
+          </div>
+
+          <details class="more-fields">
+            <summary>更多属性（一句话用途、作者、来源 URL）</summary>
+            <div class="more-fields-body">
+              <label class="field">
+                <span class="field-label">一句话用途</span>
+                <input id="prompt-description" name="description" maxlength="160" placeholder="什么时候用它？">
+              </label>
+              <div class="field-row">
+                <label class="field">
+                  <span class="field-label">作者</span>
+                  <input id="prompt-author" name="author" maxlength="200" placeholder="例如：@Khazix0918">
+                </label>
+                <label class="field">
+                  <span class="field-label">来源 URL</span>
+                  <input id="prompt-source-url" name="sourceUrl" type="url" maxlength="1000" placeholder="https://…">
+                </label>
+              </div>
+              <p class="more-fields-hint">Obsidian 中的其他自定义 frontmatter 属性会在保存时原样保留。</p>
+            </div>
+          </details>
+        </div>
+
+        <div class="editor-footer">
+          <button id="cancel-button" class="secondary-button" type="button">取消</button>
+          <button class="primary-button" type="submit">保存到本地 Markdown</button>
+        </div>
+      </form>
+    </section>
+
     <footer class="infobar">
-      <span id="status" class="status" role="status">正在读取本地词库…</span>
-      <button id="open-folder-button" class="text-button" type="button" title="打开词库文件夹">打开文件夹</button>
+      <div class="infobar-status">
+        <span id="status-dot" class="status-dot" aria-hidden="true"></span>
+        <span id="status" class="status" role="status">正在读取本地词库…</span>
+      </div>
+      <button id="open-folder-button" class="text-button open-folder-button" type="button" title="打开词库文件夹">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+        打开文件夹
+      </button>
     </footer>
 
     <template id="empty-template">
       <div class="empty-state">
         <div class="empty-icon">✦</div>
         <h2>还没有匹配的 Prompt</h2>
-        <p>可以新建提示词，或将 Markdown 文件保存到当前词库文件夹。</p>
+        <p>可以点击右上角「+ 新增」，或将 Markdown 文件保存到当前词库文件夹。</p>
       </div>
     </template>
 

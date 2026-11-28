@@ -1,16 +1,46 @@
+"use strict";
+
 const STORAGE_KEY = "localPrompts";
+const THEME_STORAGE_KEY = "promptDesktopTheme";
 const CATEGORIES = ["全部", "问清问题", "学习", "解决问题", "决策", "认识自己", "其他"];
+
+const MOON_ICON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
+const SUN_ICON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>';
 
 const state = {
   prompts: [],
   category: "全部",
   query: "",
   editingId: null,
-  online: false
+  online: false,
+  expandedIds: new Set()
 };
 
 const $ = (selector) => document.querySelector(selector);
 let connection = null;
+
+function applyTheme(theme) {
+  const normalized = theme === "dark" ? "dark" : "warm";
+  if (normalized === "dark") {
+    document.documentElement.dataset.theme = "dark";
+  } else {
+    delete document.documentElement.dataset.theme;
+  }
+  const btn = $("#theme-button");
+  if (btn) {
+    btn.innerHTML = normalized === "dark" ? SUN_ICON : MOON_ICON;
+    btn.title = normalized === "dark" ? "切换到暖纸浅色模式" : "切换到 Obsidian 暗色模式";
+    btn.setAttribute("aria-label", btn.title);
+  }
+}
+
+function initTheme() {
+  let saved = "warm";
+  try {
+    saved = localStorage.getItem(THEME_STORAGE_KEY) || "warm";
+  } catch { /* ignore */ }
+  applyTheme(saved);
+}
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -19,6 +49,20 @@ function escapeHtml(value) {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#039;");
+}
+
+function highlightSearch(value, query) {
+  const escaped = escapeHtml(value);
+  const trimmed = String(query || "").trim();
+  if (!trimmed) return escaped;
+  const escapedPattern = escapeHtml(trimmed).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (!escapedPattern) return escaped;
+  return escaped.replace(new RegExp(`(${escapedPattern})`, "gi"), '<mark class="search-mark">$1</mark>');
+}
+
+function formatPromptText(value, query) {
+  const highlighted = highlightSearch(value, query);
+  return highlighted.replace(/〖([^〗]+)〗/g, '<span class="var-pill">〖$1〗</span>');
 }
 
 function getAuthor(prompt) {
@@ -33,7 +77,9 @@ function getSafeSourceUrl(value) {
 function setStatus(message, kind = "") {
   const element = $("#status");
   element.textContent = message;
-  element.className = `status ${kind}`;
+  element.className = `status ${kind}`.trim();
+  const dot = $("#status-dot");
+  if (dot) dot.className = `status-dot ${kind}`.trim();
 }
 
 async function fetchJson(path, options = {}) {
@@ -93,17 +139,19 @@ function visiblePrompts() {
 function renderCategories() {
   const dynamic = state.prompts.map((prompt) => prompt.category).filter(Boolean);
   const categories = [...new Set([...CATEGORIES, ...dynamic])];
-  const primary = categories.slice(0, 4);
-  const more = categories.slice(4);
-  $("#category-list").innerHTML = primary.map((category) => `
+  $("#category-list").innerHTML = categories.map((category) => `
     <button class="category-button ${category === state.category ? "active" : ""}" data-category="${escapeHtml(category)}" type="button">${escapeHtml(category)}</button>
-  `).join("") + (more.length ? `<select class="category-more ${more.includes(state.category) ? "active" : ""}" aria-label="更多分类"><option value="" disabled ${more.includes(state.category) ? "" : "selected"}>更多</option>${more.map(category => `<option value="${escapeHtml(category)}" ${state.category === category ? "selected" : ""}>${escapeHtml(category)}</option>`).join("")}</select>` : "");
+  `).join("");
   $("#prompt-category").innerHTML = categories.filter((category) => category !== "全部").map((category) => `
     <option value="${escapeHtml(category)}">${escapeHtml(category)}</option>
   `).join("");
 }
 
 function updateResultCount(count) {
+  const headerCount = $("#header-count");
+  if (headerCount) {
+    headerCount.textContent = state.prompts.length ? `${state.prompts.length} 条` : "";
+  }
   const el = $("#result-count");
   if (!el) return;
   const filtering = state.query.trim() !== "" || state.category !== "全部";
@@ -122,30 +170,43 @@ function renderCards() {
     $("#prompt-list").innerHTML = $("#empty-template").innerHTML;
     return;
   }
+  const q = state.query.trim();
   $("#prompt-list").innerHTML = prompts.map((prompt) => {
-    const tags = (prompt.tags || []).filter(Boolean).map((tag) => `<span class="tag">${escapeHtml(tag)}</span>`).join("");
-    const description = prompt.description ? `<p class="card-description">${escapeHtml(prompt.description)}</p>` : "";
-    const noDescClass = prompt.description ? "" : " no-desc";
+    const expanded = state.expandedIds.has(prompt.id);
+    const tags = (prompt.tags || [])
+      .filter(Boolean)
+      .map((tag) => `<span class="tag">#${highlightSearch(tag, q)}</span>`)
+      .join("");
+    const description = prompt.description
+      ? `<p class="card-description">${highlightSearch(prompt.description, q)}</p>`
+      : "";
+    const snippetText = prompt.text.replace(/\s*\n+\s*/g, " ");
+    const sourceUrl = getSafeSourceUrl(prompt.sourceUrl);
     return `
-      <article class="prompt-card${noDescClass}" data-id="${escapeHtml(prompt.id)}">
-        <div class="card-meta"><span class="category-label">${escapeHtml(prompt.category || "其他")}</span></div>
-        <h2 class="card-title">${escapeHtml(prompt.title)}</h2>
-        ${description}
-        <div class="card-actions">
-          <button class="copy-button" data-action="copy" type="button">复制</button>
-          <button class="expand-button" data-action="expand" type="button">全文 ▾</button>
-        </div>
-        <div class="card-detail" hidden>
-          <pre class="prompt-preview">${escapeHtml(prompt.text)}</pre>
-          <div class="tag-list">${tags}</div>
-          <p class="card-source">作者：${escapeHtml(getAuthor(prompt))}${getSafeSourceUrl(prompt.sourceUrl) ? ` · <a href="${escapeHtml(getSafeSourceUrl(prompt.sourceUrl))}" target="_blank" rel="noopener">查看来源</a>` : ""}</p>
-          <div class="card-actions-secondary">
-            <button data-action="edit" type="button">编辑</button>
-            <button data-action="delete" type="button">删除</button>
+      <article class="prompt-card${expanded ? " is-expanded" : ""}" data-id="${escapeHtml(prompt.id)}">
+        <div class="card-head">
+          <div class="card-head-main">
+            <h2 class="card-title">${highlightSearch(prompt.title, q)}</h2>
+            ${description}
           </div>
-          <div class="card-detail-actions">
-            <button class="copy-button" data-action="copy" type="button">复制 Prompt</button>
-            <button class="expand-button" data-action="expand" type="button">收起 ▴</button>
+          <button class="copy-button" data-action="copy" type="button">复制</button>
+        </div>
+        ${expanded ? "" : `<div class="card-snippet" data-action="expand" title="点击展开全文">${formatPromptText(snippetText, q)}</div>`}
+        <div class="card-foot">
+          <div class="card-meta-tags">
+            <span class="category-label"><span class="category-dot" aria-hidden="true"></span>${escapeHtml(prompt.category || "其他")}</span>
+            ${tags}
+          </div>
+          <button class="expand-button" data-action="expand" type="button">${expanded ? "收起 ▴" : "全文 ▾"}</button>
+        </div>
+        <div class="card-detail" ${expanded ? "" : "hidden"}>
+          <pre class="prompt-preview">${formatPromptText(prompt.text, q)}</pre>
+          <div class="card-detail-foot">
+            <p class="card-source">作者：${escapeHtml(getAuthor(prompt))}${sourceUrl ? ` · <a href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener">查看来源</a>` : ""}</p>
+            <div class="card-actions-secondary">
+              <button data-action="edit" type="button">编辑</button>
+              <button data-action="delete" type="button">删除</button>
+            </div>
           </div>
         </div>
       </article>
@@ -158,24 +219,36 @@ function render() {
   renderCards();
 }
 
+function syncSearchControls() {
+  const hasQuery = state.query.length > 0;
+  const clearBtn = $("#clear-search-button");
+  const kbd = $("#shortcut-kbd");
+  if (clearBtn) clearBtn.hidden = !hasQuery;
+  if (kbd) kbd.hidden = hasQuery || !kbd.textContent;
+}
+
 function openEditor(prompt = null) {
   state.editingId = prompt?.id || null;
+  $("#list-view").hidden = true;
   $("#editor").hidden = false;
   $("#editor-title").textContent = prompt ? "编辑 Prompt" : "新增 Prompt";
   $("#prompt-title").value = prompt?.title || "";
   $("#prompt-category").value = prompt?.category || (state.category === "全部" ? "学习" : state.category);
   $("#prompt-description").value = prompt?.description || "";
   $("#prompt-tags").value = (prompt?.tags || []).join(", ");
-  $("#prompt-author").value = prompt ? getAuthor(prompt) : "";
+  $("#prompt-author").value = prompt?.author || "";
   $("#prompt-source-url").value = prompt?.sourceUrl || "";
   $("#prompt-text").value = prompt?.text || "";
-  $("#prompt-title").focus();
+  $("#prompt-text").focus();
 }
 
 function closeEditor() {
   state.editingId = null;
   $("#editor").hidden = true;
+  $("#list-view").hidden = false;
   $("#prompt-form").reset();
+  const moreFields = $("#editor .more-fields");
+  if (moreFields) moreFields.open = false;
 }
 
 function formPayload() {
@@ -190,7 +263,7 @@ function formPayload() {
     title,
     category: String(form.get("category") || "其他").trim(),
     description: String(form.get("description") || "").trim(),
-    tags: String(form.get("tags") || "").split(",").map((tag) => tag.trim()).filter(Boolean),
+    tags: String(form.get("tags") || "").split(/[,，]/).map((tag) => tag.trim()).filter(Boolean),
     author: String(form.get("author") || "").trim(),
     sourceUrl: String(form.get("sourceUrl") || "").trim(),
     text
@@ -238,6 +311,7 @@ async function deletePrompt(prompt) {
   if (state.online) {
     try {
       await fetchJson(`/api/prompts/${encodeURIComponent(prompt.id)}`, { method: "DELETE" });
+      state.expandedIds.delete(prompt.id);
       await loadLibrary();
       return;
     } catch {
@@ -246,6 +320,7 @@ async function deletePrompt(prompt) {
   }
   const next = state.prompts.filter((item) => item.id !== prompt.id);
   state.prompts = next;
+  state.expandedIds.delete(prompt.id);
   await setLocalPrompts(next);
   render();
 }
@@ -253,9 +328,13 @@ async function deletePrompt(prompt) {
 async function copyPrompt(prompt, button) {
   try {
     await navigator.clipboard.writeText(prompt.text);
-    const original = button.textContent;
     button.textContent = "已复制 ✓";
-    setTimeout(() => { button.textContent = original; }, 1200);
+    button.classList.add("copied");
+    setTimeout(() => {
+      if (!button.isConnected) return;
+      button.textContent = "复制";
+      button.classList.remove("copied");
+    }, 1200);
   } catch {
     setStatus("复制失败 · 请重试", "offline");
   }
@@ -265,39 +344,91 @@ async function refreshLibrary() {
   await loadLibrary();
 }
 
-$("#category-list").addEventListener("change", (event) => {
-  if (!event.target.matches(".category-more")) return;
-  state.category = event.target.value;
-  render();
+initTheme();
+
+$("#theme-button").addEventListener("click", () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "warm" : "dark";
+  try { localStorage.setItem(THEME_STORAGE_KEY, next); } catch { /* ignore */ }
+  applyTheme(next);
 });
-$("#search-input").addEventListener("input", (event) => { state.query = event.target.value; renderCards(); });
+
+$("#search-input").addEventListener("input", (event) => {
+  state.query = event.target.value;
+  syncSearchControls();
+  renderCards();
+});
+
+$("#clear-search-button").addEventListener("click", () => {
+  state.query = "";
+  $("#search-input").value = "";
+  syncSearchControls();
+  renderCards();
+  $("#search-input").focus();
+});
+
 $("#category-list").addEventListener("click", (event) => {
   const button = event.target.closest("[data-category]");
   if (!button) return;
   state.category = button.dataset.category;
   render();
 });
+
+$("#category-list").addEventListener("wheel", (event) => {
+  if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+    $("#category-list").scrollLeft += event.deltaY;
+    event.preventDefault();
+  }
+}, { passive: false });
+
 $("#new-button").addEventListener("click", () => openEditor());
+$("#back-button").addEventListener("click", closeEditor);
 $("#cancel-button").addEventListener("click", closeEditor);
 $("#prompt-form").addEventListener("submit", savePrompt);
 $("#sync-button").addEventListener("click", refreshLibrary);
+
+$("#insert-var-button").addEventListener("click", () => {
+  const textarea = $("#prompt-text");
+  const start = textarea.selectionStart ?? textarea.value.length;
+  const end = textarea.selectionEnd ?? textarea.value.length;
+  const selected = textarea.value.slice(start, end);
+  const inner = selected || "待替换内容";
+  const snippet = `〖${inner}〗`;
+  textarea.value = textarea.value.slice(0, start) + snippet + textarea.value.slice(end);
+  textarea.focus();
+  textarea.setSelectionRange(start + 1, start + 1 + inner.length);
+});
+
 $("#prompt-list").addEventListener("click", async (event) => {
-  const button = event.target.closest("button[data-action]");
-  if (!button) return;
-  const card = button.closest("[data-id]");
+  const actionEl = event.target.closest("[data-action]");
+  if (!actionEl) return;
+  const card = actionEl.closest("[data-id]");
   const prompt = state.prompts.find((item) => item.id === card?.dataset.id);
   if (!prompt) return;
-  if (button.dataset.action === "copy") await copyPrompt(prompt, button);
-  if (button.dataset.action === "edit") openEditor(prompt);
-  if (button.dataset.action === "delete") await deletePrompt(prompt);
-  if (button.dataset.action === "expand") {
-    const detail = card.querySelector(".card-detail");
-    if (!detail) return;
-    const opening = detail.hidden;
-    detail.hidden = !opening;
-    card.querySelectorAll("[data-action='expand']").forEach((btn) => {
-      btn.textContent = opening ? "收起 ▴" : "全文 ▾";
-    });
+  const action = actionEl.dataset.action;
+  if (action === "copy") await copyPrompt(prompt, actionEl);
+  if (action === "edit") openEditor(prompt);
+  if (action === "delete") await deletePrompt(prompt);
+  if (action === "expand") {
+    if (state.expandedIds.has(prompt.id)) {
+      state.expandedIds.delete(prompt.id);
+    } else {
+      state.expandedIds.add(prompt.id);
+    }
+    renderCards();
+  }
+});
+
+window.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || event.isComposing) return;
+  const editor = $("#editor");
+  if (editor && !editor.hidden) {
+    event.preventDefault();
+    closeEditor();
+    return;
+  }
+  if (window.desktopApi && typeof window.desktopApi.hideWindow === "function") {
+    event.preventDefault();
+    window.desktopApi.hideWindow();
   }
 });
 
@@ -308,14 +439,16 @@ if (window.desktopApi) {
   // 快捷键唤出后聚焦搜索框
   if (typeof window.desktopApi.onFocusSearch === "function") {
     window.desktopApi.onFocusSearch(() => {
+      const editor = $("#editor");
+      if (editor && !editor.hidden) return;
       const input = $("#search-input");
       if (input) { input.focus(); input.select(); }
     });
   }
-  // 把词库路径 + 快捷键收进「打开文件夹」按钮的提示里
+  // 把词库路径 + 快捷键收进「打开文件夹」按钮与搜索框提示里
   const refreshInfoBar = async () => {
     const btn = $("#open-folder-button");
-    if (!btn) return;
+    const kbd = $("#shortcut-kbd");
     const parts = [];
     if (typeof window.desktopApi.getConfig === "function") {
       const config = await window.desktopApi.getConfig();
@@ -323,9 +456,14 @@ if (window.desktopApi) {
     }
     if (typeof window.desktopApi.getShortcut === "function") {
       const r = await window.desktopApi.getShortcut();
-      if (r && r.shortcut) parts.push(`按 ${r.shortcut.replace(/Control/g, "Ctrl")} 随时唤出`);
+      if (r && r.shortcut) {
+        const displayShortcut = r.shortcut.replace(/Control/g, "Ctrl");
+        parts.push(`按 ${displayShortcut} 随时唤出`);
+        if (kbd) kbd.textContent = displayShortcut;
+      }
     }
-    btn.title = parts.join("\n");
+    if (btn) btn.title = parts.join("\n");
+    syncSearchControls();
   };
   refreshInfoBar();
   // 打开所在文件夹
@@ -340,18 +478,16 @@ if (window.desktopApi) {
       refreshInfoBar();
     });
   }
-  // 主窗口顶部加「更改路径」按钮
+  // 快捷键修改后刷新提示
+  if (typeof window.desktopApi.onShortcutChanged === "function") {
+    window.desktopApi.onShortcutChanged(() => refreshInfoBar());
+  }
+  // 顶部「更改路径」按钮
   if (typeof window.desktopApi.selectFolder === "function") {
-    const actions = document.querySelector(".topbar-actions") || document.querySelector(".topbar");
-    if (actions) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "icon-button";
-      btn.title = "更改提示词库位置";
-      btn.textContent = "📁";
-      btn.style.fontSize = "14px";
-      btn.addEventListener("click", async () => { await window.desktopApi.selectFolder(); });
-      actions.appendChild(btn);
+    const folderBtn = $("#change-folder-button");
+    if (folderBtn) {
+      folderBtn.hidden = false;
+      folderBtn.addEventListener("click", async () => { await window.desktopApi.selectFolder(); });
     }
   }
 }

@@ -18,11 +18,15 @@ const desktopApi = {
   getConnection: () => ipcRenderer.invoke("desktop:get-connection"),
   getShortcut: () => ipcRenderer.invoke("desktop:get-shortcut"),
   setShortcut: (shortcut) => ipcRenderer.invoke("desktop:set-shortcut", shortcut),
+  hideWindow: () => ipcRenderer.send("desktop:hide-window"),
   onFocusSearch: (callback) => {
     ipcRenderer.on("desktop:focus-search", () => callback());
   },
   onLibraryChanged: (callback) => {
     ipcRenderer.on("desktop:library-changed", () => callback());
+  },
+  onShortcutChanged: (callback) => {
+    ipcRenderer.on("desktop:shortcut-changed", (event, shortcut) => callback(shortcut));
   }
 };
 

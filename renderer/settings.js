@@ -1,5 +1,13 @@
 "use strict";
 
+const THEME_STORAGE_KEY = "promptDesktopTheme";
+
+try {
+  if (localStorage.getItem(THEME_STORAGE_KEY) === "dark") {
+    document.documentElement.dataset.theme = "dark";
+  }
+} catch { /* ignore */ }
+
 const input = document.getElementById("shortcut-input");
 const status = document.getElementById("shortcut-status");
 const save = document.getElementById("save-button");
@@ -17,6 +25,15 @@ if (window.desktopApi && typeof window.desktopApi.getShortcut === "function") {
     if (r && r.shortcut) input.value = display(r.shortcut);
   });
 }
+
+document.querySelectorAll(".preset-button").forEach((button) => {
+  button.addEventListener("click", () => {
+    input.value = button.dataset.shortcut || "";
+    status.textContent = "点击「保存并生效」后应用";
+    status.className = "";
+    input.focus();
+  });
+});
 
 save.addEventListener("click", async () => {
   const value = normalize(input.value);

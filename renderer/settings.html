@@ -7,33 +7,85 @@
     <title>设置</title>
     <link rel="stylesheet" href="sidepanel.css">
     <style>
-      body { padding: 22px; }
-      h2 { margin: 0 0 6px; font-size: 17px; }
-      .hint { margin: 0 0 14px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+      body {
+        padding: 16px 20px;
+        background: var(--bg);
+        color: var(--ink);
+        display: block;
+        overflow: hidden;
+      }
+      h2 {
+        margin: 0 0 4px;
+        font-size: 16px;
+        font-weight: 700;
+        color: var(--ink);
+      }
+      .hint {
+        margin: 0 0 12px;
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.5;
+      }
       #shortcut-input {
         width: 100%;
-        padding: 9px 11px;
-        border: 1px solid var(--line);
+        height: 38px;
+        padding: 0 11px;
+        border: 1px solid var(--border-strong);
         border-radius: 8px;
-        font-size: 14px;
+        font-size: 13.5px;
         color: var(--ink);
-        background: #fff;
+        background: var(--surface);
         outline: 0;
       }
-      #shortcut-input:focus { border-color: #cf9376; box-shadow: 0 0 0 2px #f2ddd1; }
-      #shortcut-status { min-height: 18px; margin: 9px 0 4px; font-size: 12px; }
+      #shortcut-input:focus {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 3px var(--accent-soft);
+      }
+      .presets {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 8px;
+      }
+      .preset-button {
+        padding: 4px 8px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--surface);
+        color: var(--ink-2);
+        font-size: 11px;
+      }
+      .preset-button:hover {
+        background: var(--surface-hover);
+        border-color: var(--border-strong);
+      }
+      #shortcut-status {
+        min-height: 18px;
+        margin: 10px 0 8px;
+        font-size: 12px;
+      }
       #shortcut-status.ok { color: var(--green); }
       #shortcut-status.err { color: var(--accent); }
-      .example { margin: 12px 0 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+      .example {
+        margin: 10px 0 0;
+        color: var(--muted);
+        font-size: 11px;
+        line-height: 1.5;
+      }
     </style>
   </head>
   <body>
-    <h2>唤出快捷键</h2>
+    <h2>全局唤出快捷键</h2>
     <p class="hint">在任意软件里按下此快捷键，立即弹出 Prompt 库并聚焦搜索框。</p>
-    <input id="shortcut-input" type="text" spellcheck="false" placeholder="例如 Control+Shift+P">
+    <input id="shortcut-input" type="text" spellcheck="false" placeholder="例如 Ctrl+Shift+P">
+    <div class="presets">
+      <button class="preset-button" data-shortcut="Ctrl+Shift+P" type="button">Ctrl+Shift+P</button>
+      <button class="preset-button" data-shortcut="Ctrl+Alt+P" type="button">Ctrl+Alt+P</button>
+      <button class="preset-button" data-shortcut="Alt+Space" type="button">Alt+Space</button>
+    </div>
     <div id="shortcut-status"></div>
     <button id="save-button" class="primary-button full-width" type="button">保存并生效</button>
-    <p class="example">格式示例：<br>Control+Shift+P　·　Control+Alt+P　·　Control+Shift+Space<br>Control = Ctrl，组合键用 + 连接。</p>
+    <p class="example">可用 Ctrl、Alt、Shift、Space 与字母数字组合，以 + 连接。</p>
     <script src="settings.js"></script>
   </body>
 </html>
