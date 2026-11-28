@@ -1,0 +1,47 @@
+{
+  "name": "prompt-desktop",
+  "productName": "Prompt 桌面版",
+  "version": "0.2.0",
+  "description": "给 Obsidian 用户的本地提示词库：随采随取，数据 100% 留在你手里",
+  "main": "main.js",
+  "author": "哀骀三三",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test lib/prompt-store.test.js",
+    "icon": "node assets/generate-icon.js",
+    "dist": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^31.7.7",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.promptdesktop.app",
+    "productName": "Prompt 桌面版",
+    "electronDist": "node_modules/electron/dist",
+    "asar": true,
+    "files": [
+      "main.js",
+      "preload.js",
+      "lib/prompt-store.js",
+      "renderer/**/*",
+      "assets/*.png",
+      "package.json"
+    ],
+    "win": {
+      "signAndEditExecutable": false,
+      "target": [
+        "nsis"
+      ],
+      "icon": "assets/icon-256.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}

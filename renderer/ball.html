@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+    <title>Prompt 悬浮球</title>
+    <style>
+      * { box-sizing: border-box; }
+      html, body { width: 64px; height: 64px; margin: 0; overflow: hidden; background: transparent; }
+      body { display: grid; place-items: center; -webkit-user-select: none; user-select: none; }
+      .ball {
+        position: relative;
+        width: 58px;
+        height: 58px;
+        border: 1px solid rgba(157, 72, 39, .28);
+        border-radius: 50%;
+        background: radial-gradient(circle at 34% 28%, #fff9f3 0 18%, #efd8c8 48%, #bd5a34 100%);
+        box-shadow: 0 7px 18px rgba(74, 41, 25, .26), inset 0 1px 1px rgba(255, 255, 255, .8);
+        -webkit-app-region: drag;
+      }
+      .ball::after {
+        content: "";
+        position: absolute;
+        inset: 5px;
+        border: 1px solid rgba(255, 255, 255, .7);
+        border-radius: 50%;
+        pointer-events: none;
+      }
+      button {
+        position: absolute;
+        inset: 10px;
+        display: grid;
+        place-items: center;
+        border: 0;
+        border-radius: 50%;
+        color: #7f351f;
+        background: rgba(255, 250, 245, .88);
+        font: 800 23px/1 Georgia, "Times New Roman", serif;
+        cursor: pointer;
+        -webkit-app-region: no-drag;
+      }
+      button:hover { color: #fffaf5; background: #a94828; }
+      button:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+    </style>
+  </head>
+  <body>
+    <div class="ball" title="拖动外圈调整位置">
+      <button id="open-button" type="button" aria-label="打开 Prompt 库" title="打开 Prompt 库">P</button>
+    </div>
+    <script src="ball.js"></script>
+  </body>
+</html>

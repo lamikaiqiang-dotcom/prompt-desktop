@@ -1,0 +1,424 @@
+"use strict";
+
+const { app, BrowserWindow, Tray, Menu, dialog, ipcMain, nativeImage, shell, screen, globalShortcut } = require("electron");
+const path = require("node:path");
+const fs = require("node:fs");
+const crypto = require("node:crypto");
+const { createStore } = require("./lib/prompt-store");
+
+const PORT = 37241;
+const HOST = "127.0.0.1";
+const API_TOKEN = crypto.randomUUID();
+
+let store = null;
+let server = null;
+let tray = null;
+let ballWindow = null;
+let mainWindow = null;
+let isQuitting = false;
+let libraryTimer = null;
+let ballPositionTimer = null;
+
+// 轮询文件签名，兼容 Obsidian 临时文件替换保存和文件夹重新创建。
+function librarySignature() {
+  try {
+    return store.promptsDir + fs.readdirSync(store.promptsDir).filter(name => /\.md$/i.test(name)).sort().map(name => {
+      const stat = fs.statSync(path.join(store.promptsDir, name));
+      return `${name}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`;
+    }).join('|');
+  } catch { return null; }
+}
+
+function watchLibrary() {
+  let previous = librarySignature();
+  libraryTimer = setInterval(() => {
+    const next = librarySignature();
+    if (next === previous) return;
+    previous = next;
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('desktop:library-changed');
+  }, 1000);
+}
+
+const userDataDir = () => path.join(app.getPath("appData"), "PromptDesktop");
+const settingsPath = () => path.join(userDataDir(), "settings.json");
+
+function readSettings() {
+  try {
+    return JSON.parse(fs.readFileSync(settingsPath(), "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+function writeSettings(settings) {
+  fs.mkdirSync(userDataDir(), { recursive: true });
+  fs.writeFileSync(settingsPath(), JSON.stringify(settings, null, 2), "utf8");
+}
+
+const DEFAULT_SHORTCUT = "Control+Shift+P";
+
+function getShortcut() {
+  const settings = readSettings();
+  return settings.shortcut || DEFAULT_SHORTCUT;
+}
+
+function registerShortcut() {
+  const shortcut = getShortcut();
+  try {
+    const ok = globalShortcut.register(shortcut, () => showMainWindow(true));
+    console.log(ok ? `快捷键已注册：${shortcut}` : `快捷键注册失败（可能被占用）：${shortcut}`);
+    return ok;
+  } catch (error) {
+    console.error(`快捷键无效：${shortcut}`);
+    return false;
+  }
+}
+
+function reRegisterShortcut(newShortcut) {
+  globalShortcut.unregisterAll();
+  const settings = readSettings();
+  settings.shortcut = newShortcut;
+  writeSettings(settings);
+  return registerShortcut();
+}
+
+function resolveDefaultPromptsDir() {
+  // 开发模式：项目根目录上一级的「提示词库」；打包后：安装目录内也可能存在
+  const candidates = [
+    path.join(__dirname, "..", "提示词库"),
+    path.join(process.cwd(), "..", "提示词库")
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) return candidate;
+    } catch { /* ignore */ }
+  }
+  return null;
+}
+
+function resolvePromptsDir() {
+  const settings = readSettings();
+  if (settings.promptsDir && fs.existsSync(settings.promptsDir)) {
+    return settings.promptsDir;
+  }
+  const defaults = resolveDefaultPromptsDir();
+  if (defaults) return defaults;
+  return null;
+}
+
+function loadTrayIcon() {
+  const candidates = [
+    path.join(__dirname, "assets", "tray-32.png"),
+    path.join(__dirname, "assets", "tray-16.png"),
+    path.join(__dirname, "assets", "icon-256.png")
+  ];
+  for (const file of candidates) {
+    if (fs.existsSync(file)) {
+      const img = nativeImage.createFromPath(file);
+      if (!img.isEmpty()) return img;
+    }
+  }
+  return nativeImage.createEmpty();
+}
+
+function buildTrayMenu() {
+  return Menu.buildFromTemplate([
+    { label: "打开 Prompt 库", click: () => showMainWindow() },
+    { label: `唤出快捷键：${getShortcut().replace(/Control/g, "Ctrl")}`, enabled: false },
+    {
+      label: "设置唤出快捷键…",
+      click: () => showSettingsWindow()
+    },
+    {
+      label: "打开提示词库文件夹",
+      click: () => { if (store && fs.existsSync(store.promptsDir)) shell.openPath(store.promptsDir); }
+    },
+    {
+      label: "选择提示词库位置…",
+      click: () => selectPromptDir()
+    },
+    { type: "separator" },
+    {
+      label: "开机自启",
+      type: "checkbox",
+      checked: app.getLoginItemSettings().openAtLogin,
+      click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked })
+    },
+    { type: "separator" },
+    { label: "退出", click: () => { isQuitting = true; app.quit(); } }
+  ]);
+}
+
+function createTray() {
+  tray = new Tray(loadTrayIcon());
+  tray.setToolTip("Prompt 库");
+  tray.setContextMenu(buildTrayMenu());
+  tray.on("double-click", () => showMainWindow());
+}
+
+function clamp(value, min, max) {
+  return Math.min(Math.max(value, min), max);
+}
+
+function resolveBallPosition() {
+  const settings = readSettings();
+  const saved = settings.ballPosition;
+  const fallbackDisplay = screen.getPrimaryDisplay();
+  const fallbackArea = fallbackDisplay.workArea;
+  if (!saved || !Number.isFinite(saved.x) || !Number.isFinite(saved.y)) {
+    return {
+      x: fallbackArea.x + fallbackArea.width - 84,
+      y: fallbackArea.y + fallbackArea.height - 116
+    };
+  }
+
+  const display = screen.getDisplayMatching({ x: saved.x, y: saved.y, width: 64, height: 64 });
+  const area = display.workArea;
+  return {
+    x: clamp(Math.round(saved.x), area.x, area.x + area.width - 64),
+    y: clamp(Math.round(saved.y), area.y, area.y + area.height - 64)
+  };
+}
+
+function saveBallPosition() {
+  if (!ballWindow || ballWindow.isDestroyed()) return;
+  const [x, y] = ballWindow.getPosition();
+  const settings = readSettings();
+  settings.ballPosition = { x, y };
+  writeSettings(settings);
+}
+
+function createBallWindow() {
+  if (ballWindow && !ballWindow.isDestroyed()) return ballWindow;
+  ballWindow = new BrowserWindow({
+    width: 64,
+    height: 64,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    resizable: false,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    hasShadow: false,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+  ballWindow.loadFile(path.join(__dirname, "renderer", "ball.html"));
+  const position = resolveBallPosition();
+  ballWindow.setPosition(position.x, position.y);
+  ballWindow.setAlwaysOnTop(true, "floating");
+  ballWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
+  ballWindow.once("ready-to-show", () => ballWindow && ballWindow.showInactive());
+  ballWindow.on("move", () => {
+    clearTimeout(ballPositionTimer);
+    ballPositionTimer = setTimeout(saveBallPosition, 300);
+  });
+  ballWindow.on("closed", () => {
+    clearTimeout(ballPositionTimer);
+    ballWindow = null;
+  });
+  return ballWindow;
+}
+
+function createMainWindow() {
+  mainWindow = new BrowserWindow({
+    width: 440,
+    height: 760,
+    minWidth: 340,
+    minHeight: 480,
+    title: "Prompt 库",
+    icon: loadTrayIcon(),
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+  mainWindow.loadFile(path.join(__dirname, "renderer", "sidepanel.html"));
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: "deny" };
+  });
+  mainWindow.webContents.on("before-input-event", (event, input) => {
+    if (input.type === "keyDown" && input.key === "Escape") {
+      mainWindow.hide();
+    }
+  });
+  mainWindow.on("close", (event) => {
+    if (!isQuitting) {
+      event.preventDefault();
+      mainWindow.hide();
+    }
+  });
+  mainWindow.on("closed", () => { mainWindow = null; });
+}
+
+function showMainWindow(focusSearch = false) {
+  if (!mainWindow) createMainWindow();
+  mainWindow.show();
+  mainWindow.focus();
+  if (focusSearch) {
+    const send = () => { if (mainWindow) mainWindow.webContents.send("desktop:focus-search"); };
+    if (mainWindow.webContents.isLoading()) {
+      mainWindow.webContents.once("did-finish-load", send);
+    } else {
+      send();
+    }
+  }
+}
+
+let settingsWindow = null;
+function showSettingsWindow() {
+  if (settingsWindow) { settingsWindow.show(); settingsWindow.focus(); return; }
+  settingsWindow = new BrowserWindow({
+    width: 400,
+    height: 280,
+    resizable: false,
+    title: "设置",
+    parent: mainWindow || undefined,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+  settingsWindow.loadFile(path.join(__dirname, "renderer", "settings.html"));
+  settingsWindow.on("closed", () => { settingsWindow = null; });
+}
+
+async function selectPromptDir() {
+  const result = await dialog.showOpenDialog({
+    title: "选择提示词库文件夹",
+    buttonLabel: "使用此文件夹",
+    properties: ["openDirectory", "createDirectory"]
+  });
+  if (result.canceled || !result.filePaths.length) return null;
+  const dir = result.filePaths[0];
+  store.setPromptsDir(dir);
+  const settings = readSettings();
+  settings.promptsDir = dir;
+  writeSettings(settings);
+  if (mainWindow) mainWindow.webContents.send("desktop:library-changed");
+  console.log(`提示词库已切换到：${dir}`);
+  return dir;
+}
+
+function setupIpc() {
+  ipcMain.on("ball:open", () => showMainWindow(true));
+  ipcMain.on("ball:context-menu", () => {
+    if (tray) tray.popUpContextMenu(buildTrayMenu());
+  });
+  ipcMain.handle("desktop:select-folder", () => selectPromptDir());
+  ipcMain.handle("desktop:get-config", () => ({ promptsDir: store.promptsDir, dataDir: store.dataDir }));
+  ipcMain.handle("desktop:get-connection", () => ({ baseUrl: `http://${HOST}:${PORT}`, token: API_TOKEN }));
+  ipcMain.on("desktop:open-prompts-dir", () => {
+    if (fs.existsSync(store.promptsDir)) shell.openPath(store.promptsDir);
+  });
+  ipcMain.handle("desktop:get-shortcut", () => ({ shortcut: getShortcut() }));
+  ipcMain.handle("desktop:set-shortcut", (event, shortcut) => {
+    const normalized = String(shortcut || "").trim();
+    if (!normalized) return { ok: false, error: "快捷键不能为空" };
+    const ok = reRegisterShortcut(normalized);
+    return ok ? { ok: true, shortcut: normalized } : { ok: false, error: "快捷键无效或已被占用" };
+  });
+}
+
+function startServer() {
+  const promptsDir = resolvePromptsDir() || path.join(userDataDir(), "提示词库");
+  fs.mkdirSync(promptsDir, { recursive: true });
+  store = createStore({
+    host: HOST,
+    port: PORT,
+    promptsDir,
+    dataDir: path.join(userDataDir(), "data"),
+    apiToken: API_TOKEN
+  });
+  const settings = readSettings();
+  if (settings.promptsDir !== promptsDir) {
+    settings.promptsDir = promptsDir;
+    writeSettings(settings);
+  }
+  server = store.start();
+  return store.promptsDir;
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => showMainWindow());
+
+  app.whenReady().then(() => {
+    app.setAppUserModelId("com.promptdesktop.app");
+    Menu.setApplicationMenu(null);
+    const promptsDir = startServer();
+    watchLibrary();
+    registerShortcut();
+    setupIpc();
+    createTray();
+    createBallWindow();
+    showMainWindow();
+    console.log(`启动完成，提示词库：${promptsDir}`);
+
+    // 自检模式：`electron . --smoke` 打开主窗口，读回渲染结果后自动退出，供无人工验证。
+    if (process.argv.includes("--smoke")) {
+      mainWindow.webContents.on("console-message", (event, level, message) => {
+        if (typeof message === "string") console.log("RENDERER:", message);
+      });
+      mainWindow.webContents.once("did-finish-load", () => {
+        setTimeout(async () => {
+          try {
+            const status = await mainWindow.webContents.executeJavaScript(
+              "document.querySelector('#status')?.textContent || ''"
+            );
+            const count = await mainWindow.webContents.executeJavaScript(
+              "document.querySelector('#result-count')?.textContent || ''"
+            );
+            const ballClick = ballWindow && !ballWindow.isDestroyed()
+              ? await ballWindow.webContents.executeJavaScript(
+                  "document.querySelector('#open-button')?.click(); Boolean(window.ballApi)"
+                )
+              : false;
+            console.log("SMOKE_STATUS:", status);
+            console.log("SMOKE_COUNT:", count);
+            console.log("SMOKE_BALL:", {
+              api: ballClick,
+              mainVisible: mainWindow.isVisible(),
+              alwaysOnTop: Boolean(ballWindow && !ballWindow.isDestroyed() && ballWindow.isAlwaysOnTop())
+            });
+          } catch (error) {
+            console.log("SMOKE_EVAL_ERROR:", error.message);
+          }
+          app.quit();
+        }, 2500);
+      });
+    }
+  });
+
+  app.on("activate", () => {
+    if (!mainWindow) showMainWindow();
+    if (!ballWindow) createBallWindow();
+  });
+
+  app.on("before-quit", () => { isQuitting = true; });
+
+  app.on("will-quit", () => {
+    clearInterval(libraryTimer);
+    clearTimeout(ballPositionTimer);
+    globalShortcut.unregisterAll();
+    if (server) server.close();
+  });
+
+  app.on("window-all-closed", () => {
+    // 常驻托盘，不退出；仅在显式退出时结束
+    if (isQuitting) app.quit();
+  });
+}

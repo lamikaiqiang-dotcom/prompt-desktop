@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+    <title>设置</title>
+    <link rel="stylesheet" href="sidepanel.css">
+    <style>
+      body { padding: 22px; }
+      h2 { margin: 0 0 6px; font-size: 17px; }
+      .hint { margin: 0 0 14px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+      #shortcut-input {
+        width: 100%;
+        padding: 9px 11px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        font-size: 14px;
+        color: var(--ink);
+        background: #fff;
+        outline: 0;
+      }
+      #shortcut-input:focus { border-color: #cf9376; box-shadow: 0 0 0 2px #f2ddd1; }
+      #shortcut-status { min-height: 18px; margin: 9px 0 4px; font-size: 12px; }
+      #shortcut-status.ok { color: var(--green); }
+      #shortcut-status.err { color: var(--accent); }
+      .example { margin: 12px 0 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+    </style>
+  </head>
+  <body>
+    <h2>唤出快捷键</h2>
+    <p class="hint">在任意软件里按下此快捷键，立即弹出 Prompt 库并聚焦搜索框。</p>
+    <input id="shortcut-input" type="text" spellcheck="false" placeholder="例如 Control+Shift+P">
+    <div id="shortcut-status"></div>
+    <button id="save-button" class="primary-button full-width" type="button">保存并生效</button>
+    <p class="example">格式示例：<br>Control+Shift+P　·　Control+Alt+P　·　Control+Shift+Space<br>Control = Ctrl，组合键用 + 连接。</p>
+    <script src="settings.js"></script>
+  </body>
+</html>
